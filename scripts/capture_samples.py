@@ -8,8 +8,8 @@ This is the milestone 1 spike. It makes the same requests the archiver will make
 prints the status and rate limit for each one, and writes every response body to a
 folder so the shapes can be inspected and trimmed into test fixtures.
 
-The raw responses hold real traffic data, and GoatCounter's /me response includes
-the account email, so the output folder must be outside the repository.
+The raw responses hold real traffic data, so the output folder must be outside the
+repository.
 
 Usage:
 
@@ -45,6 +45,8 @@ GITHUB_REPO_PATTERN = re.compile(r"[\w.-]+/[\w.-]+")
 # GoatCounter allows 4 requests a second. Pausing between calls stays well under that.
 GOATCOUNTER_PAUSE_SECONDS = 0.5
 GOATCOUNTER_DAYS = 14
+# The most paths GoatCounter returns in one response.
+GOATCOUNTER_PAGE_SIZE = 100
 GOATCOUNTER_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 GOATCOUNTER_RATE_HEADERS = ("x-rate-limit-remaining", "x-rate-limit-limit", "x-rate-limit-reset")
 # The site code becomes part of the hostname the token is sent to, so it is checked first.
@@ -54,6 +56,11 @@ GOATCOUNTER_SITE_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 def env_list(name: str) -> list[str]:
     """Read a comma-separated environment variable as a list, ignoring blanks."""
     return [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
+
+
+def goatcounter_token_name(site: str) -> str:
+    """Name of the environment variable that holds a site's API token."""
+    return "GOATCOUNTER_TOKEN_" + site.upper().replace("-", "_")
 
 
 def describe(response: httpx.Response) -> str:
@@ -116,10 +123,11 @@ def fetch(
     name: str,
     rate_headers: tuple[str, ...],
     params: dict | None = None,
+    headers: dict | None = None,
 ) -> bool:
     """Make one GET request, print a one-line summary and save the body."""
     try:
-        response = client.get(url, params=params)
+        response = client.get(url, params=params, headers=headers)
     except httpx.HTTPError as exc:
         print(f"    {name:<18} failed  {type(exc).__name__}: {exc}")
         return False
@@ -165,46 +173,49 @@ def capture_github(out: Path) -> bool:
 
 
 def capture_goatcounter(out: Path) -> bool:
-    """Call the account and stats endpoints for every site."""
-    token = os.environ.get("GOATCOUNTER_TOKEN", "").strip()
+    """Call the per-path stats endpoint for every site."""
     sites = env_list("GOATCOUNTER_SITES")
-    if not token or not sites:
-        print("GoatCounter: skipped. Set GOATCOUNTER_TOKEN and GOATCOUNTER_SITES in .env first.")
+    if not sites:
+        print("GoatCounter: skipped. Set GOATCOUNTER_SITES in .env first.")
         return False
 
-    # GoatCounter asks for times rounded to the hour.
+    # GoatCounter asks for times rounded to the hour. It reports days in the account's
+    # time zone, so a window given in UTC cuts the first and last day short.
     end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = (end - timedelta(days=GOATCOUNTER_DAYS)).replace(hour=0)
-    period = {
+    params = {
         "start": start.strftime(GOATCOUNTER_TIME_FORMAT),
         "end": end.strftime(GOATCOUNTER_TIME_FORMAT),
+        "limit": GOATCOUNTER_PAGE_SIZE,
     }
-    requests = {
-        # Shows whether the token works on this site, and the account's time zone.
-        "me": ("/me", None),
-        # Per-path counts with a day-by-day breakdown. This is the one the archiver needs.
-        "stats_hits": ("/stats/hits", {**period, "limit": 100}),
-        # The same call grouped by day, to see what the group parameter changes.
-        "stats_hits_by_day": ("/stats/hits", {**period, "limit": 100, "group": "day"}),
-        # Site-wide totals, as a cross-check against the per-path numbers.
-        "stats_total": ("/stats/total", period),
-    }
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     ok = True
-    print(f"GoatCounter, {period['start']} to {period['end']}")
-    with httpx.Client(headers=headers, timeout=TIMEOUT_SECONDS) as client:
+    print(f"GoatCounter, {params['start']} to {params['end']}")
+    with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
         for site in sites:
             print(f"  {site}")
             if not GOATCOUNTER_SITE_PATTERN.fullmatch(site):
                 print("    skipped, not a valid site code")
                 ok = False
                 continue
-            base = f"https://{site}.goatcounter.com/api/v0"
-            folder = out / "goatcounter" / site
-            for name, (path, params) in requests.items():
-                ok &= fetch(client, base + path, folder, name, GOATCOUNTER_RATE_HEADERS, params)
-                time.sleep(GOATCOUNTER_PAUSE_SECONDS)
+            # A token only works within the GoatCounter account that created it,
+            # and each site is its own account, so each site has its own token.
+            token_name = goatcounter_token_name(site)
+            token = os.environ.get(token_name, "").strip()
+            if not token:
+                print(f"    skipped, set {token_name} in .env first")
+                ok = False
+                continue
+            ok &= fetch(
+                client,
+                f"https://{site}.goatcounter.com/api/v0/stats/hits",
+                out / "goatcounter" / site,
+                "stats_hits",
+                GOATCOUNTER_RATE_HEADERS,
+                params=params,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+            time.sleep(GOATCOUNTER_PAUSE_SECONDS)
     print(f"  saved under {out / 'goatcounter'}")
     return ok
 
