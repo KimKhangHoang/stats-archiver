@@ -30,7 +30,14 @@ Endpoints:
 - `GET /repos/{owner}/{repo}/traffic/popular/referrers` - top 10 referrers, 14-day total only
 - `GET /repos/{owner}/{repo}/traffic/popular/paths` - top 10 paths, 14-day total only
 
-Auth is a fine-grained personal access token limited to these repos with read-only access. Confirm the exact permission the traffic endpoints need during the spike (expected: Administration, read).
+Auth is a fine-grained personal access token limited to these repos, with the Administration repository permission set to read-only. The spike confirmed that this is the only permission the traffic endpoints need.
+
+Findings from the spike:
+
+- Views and clones come back as 14 daily entries stamped at midnight UTC. Days with no traffic are included with zero counts.
+- When captured at 11:00 UTC the newest entry was the previous UTC day, so the current day may not appear until it is over.
+- The top-level `uniques` covers the whole 14 days and is not the sum of the daily values.
+- Requests pin `X-GitHub-Api-Version: 2026-03-10`.
 
 ### GoatCounter
 
@@ -40,12 +47,15 @@ Three sites, each with its own code:
 - `weatherwave` - WeatherWave
 - `moviemania` - MovieMania
 
-API base is `https://<code>.goatcounter.com/api/v0`, authenticated with a bearer token. It's rate limited, so requests should be paced and retried on HTTP 429.
+API base is `https://<code>.goatcounter.com/api/v0`, authenticated with a bearer token. It's rate limited to 4 requests a second, so requests should be paced and retried on HTTP 429.
 
-To confirm during the spike:
+Findings from the spike:
 
-- whether one API key can read all three sites or each site needs its own
-- which endpoint gives per-path daily counts most simply (`/stats/hits` with a date range is the likely one)
+- A token only works within the GoatCounter account that created it. The token made on one site was rejected as unknown by the other two, so each site needs its own token with the "Read statistics" permission.
+- `GET /stats/hits` with `start`, `end` and `limit` gives per-path daily counts in one call. Each path has a `stats` entry for every day in the range, including days with no visits, and its `daily` value is the count for that day.
+- The API reference caps `limit` at 100 paths per request. `more` says whether there are others. Paging through them with `exclude_paths` is documented but was not exercised.
+- Counts are visitors, not pageviews.
+- Days are calendar days in the GoatCounter account's time zone (UTC+11 when tested), not UTC. A range given in UTC cuts the first and last day short, so those two days can come back with partial counts.
 
 ## Stack
 
@@ -68,6 +78,8 @@ To confirm during the spike:
 
 Loads are upserts. The newest day from each API is usually partial, so later runs overwrite it with the final number. Running the job twice in a row must give the same result as running it once.
 
+GitHub days are UTC and GoatCounter days follow the GoatCounter account's time zone, so the two sources do not cover the same 24 hours. For GoatCounter the first day of a requested range can be partial as well as the last. The load must skip that first day or start the range at the account's midnight, otherwise a partial count could overwrite a complete one.
+
 Referrers and paths only come as 14-day totals, so they're stored as dated snapshots rather than daily rows.
 
 ## Where it runs
@@ -76,7 +88,7 @@ Recommended: a GitHub Actions workflow on a daily cron, writing to a free hosted
 
 Local development uses the Docker Compose Postgres.
 
-Secrets (GitHub token, GoatCounter key, database URL) live in a git-ignored `.env` locally and in Actions secrets in CI. A `.env.example` lists the names with no values.
+Secrets (GitHub token, one GoatCounter token per site, database URL) live in a git-ignored `.env` locally and in Actions secrets in CI. A `.env.example` lists the names with no values.
 
 ## Milestones
 
