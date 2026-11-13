@@ -55,6 +55,8 @@ Findings from the spike:
 - `GET /stats/hits` with `start`, `end` and `limit` gives per-path daily counts in one call. Each path has a `stats` entry for every day in the range, including days with no visits, and its `daily` value is the count for that day.
 - The API reference caps `limit` at 100 paths per request. `more` says whether there are others. Paging through them with `exclude_paths` is documented but was not exercised.
 - Counts are visitors, not pageviews.
+- Events come back in the same list as pages. They have `event` set to true and a name with no leading slash, such as `search`, and they are included in `total`. `goatcounter_daily` needs to either tell them apart or leave them out.
+- The first request made with each newly created token returned 404 "not found", and every later request succeeded. This happened on all three sites.
 - Days are calendar days in the GoatCounter account's time zone (UTC+11 when tested), not UTC. A range given in UTC cuts the first and last day short, so those two days can come back with partial counts.
 
 ## Stack
