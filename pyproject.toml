@@ -1,0 +1,30 @@
+[project]
+name = "stats-archiver"
+version = "0.1.0"
+description = "Scheduled job that archives GitHub traffic and GoatCounter visitor stats to Postgres."
+authors = [{ name = "Kim Khang Hoang" }]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+stats-archiver = "stats_archiver.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Pyflakes and pycodestyle, plus import sorting, likely bugs, modern syntax and simplifications.
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.5",
+]
