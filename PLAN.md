@@ -73,9 +73,9 @@ Findings from the spike:
 ## Data model (first pass)
 
 - `github_traffic_daily` - repo, day, kind (`views` or `clones`), count, uniques, fetched_at. Primary key is repo + day + kind.
-- `github_referrers_snapshot` - repo, captured_on, referrer, count, uniques
-- `github_paths_snapshot` - repo, captured_on, path, title, count, uniques
-- `goatcounter_daily` - site, path, day, count. Primary key is site + path + day.
+- `github_referrers_snapshot` - repo, captured_on, referrer, count, uniques. Primary key is repo + captured_on + referrer.
+- `github_paths_snapshot` - repo, captured_on, path, title, count, uniques. Primary key is repo + captured_on + path.
+- `goatcounter_daily` - site, path, is_event, day, count. Primary key is site + path + is_event + day. `is_event` separates GoatCounter events from pages, and `count` is visitors.
 - `runs` - id, started_at, finished_at, source, status, rows_written, error. One row per source per run, so failures are visible in the database as well as in the logs.
 
 Loads are upserts. The newest day from each API is usually partial, so later runs overwrite it with the final number. Running the job twice in a row must give the same result as running it once.
