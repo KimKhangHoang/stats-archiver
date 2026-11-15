@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Scheduled job that archives GitHub traffic and GoatCounter visitor stats to Postgres."
 authors = [{ name = "Kim Khang Hoang" }]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "psycopg[binary]>=3.3.9",
+]
 
 [project.scripts]
 stats-archiver = "stats_archiver.cli:main"
