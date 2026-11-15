@@ -5,6 +5,7 @@ description = "Scheduled job that archives GitHub traffic and GoatCounter visito
 authors = [{ name = "Kim Khang Hoang" }]
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.28.1",
     "psycopg[binary]>=3.3.9",
 ]
 
@@ -28,5 +29,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "respx>=0.23.1",
     "ruff>=0.17.5",
 ]
