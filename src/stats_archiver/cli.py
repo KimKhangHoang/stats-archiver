@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from stats_archiver import __version__, config
 from stats_archiver.db import connect
 from stats_archiver.github import GitHubClient, archive_github
+from stats_archiver.goatcounter import GoatCounterClient, archive_goatcounter
 from stats_archiver.migrate import apply_migrations
 
 
@@ -30,8 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
         "run",
         help="collect the latest stats and save them",
         description=(
-            "Collect the latest stats and save them. "
-            "Reads DATABASE_URL, GH_TRAFFIC_TOKEN and GH_TRAFFIC_REPOS."
+            "Collect the latest stats from GitHub and GoatCounter and save them. "
+            "Reads DATABASE_URL, GH_TRAFFIC_TOKEN, GH_TRAFFIC_REPOS, GOATCOUNTER_SITES "
+            "and a GOATCOUNTER_TOKEN_<SITE> for each site."
         ),
     )
     return parser
@@ -55,13 +57,18 @@ def run_archive() -> int:
     # Settings are read before anything is opened, so a missing one fails straight away.
     database_url = config.database_url()
     github = config.github_settings()
+    goatcounter = config.goatcounter_settings()
+    now = datetime.now(UTC)
 
-    # GitHub reports traffic in UTC days, so the capture date is the UTC date as well.
-    captured_on = datetime.now(UTC).date()
+    with connect(database_url) as conn:
+        with GitHubClient(github.token) as github_client:
+            # GitHub reports traffic in UTC days, so the capture date is the UTC date as well.
+            saved = archive_github(conn, github_client, github.repos, now.date())
+        print(f"github: saved {saved} rows from {len(github.repos)} repos")
 
-    with connect(database_url) as conn, GitHubClient(github.token) as client:
-        saved = archive_github(conn, client, github.repos, captured_on)
-    print(f"github: saved {saved} rows from {len(github.repos)} repos")
+        with GoatCounterClient(goatcounter.tokens) as goatcounter_client:
+            saved = archive_goatcounter(conn, goatcounter_client, goatcounter.sites, now)
+        print(f"goatcounter: saved {saved} rows from {len(goatcounter.sites)} sites")
     return 0
 
 
