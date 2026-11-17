@@ -8,9 +8,13 @@ import respx
 
 from stats_archiver import __version__
 from stats_archiver.cli import main
-from stats_archiver.github import API_URL
+from stats_archiver.github import API_URL as GITHUB_API_URL
 
-FIXTURES = Path(__file__).parent / "fixtures" / "github"
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def sample(source: str, name: str):
+    return json.loads((FIXTURES / source / f"{name}.json").read_text(encoding="utf-8"))
 
 
 def test_no_arguments_prints_help(capsys):
@@ -52,22 +56,41 @@ def test_run_reports_a_missing_setting(monkeypatch, capsys):
     assert "GH_TRAFFIC_TOKEN is not set" in capsys.readouterr().err
 
 
-def test_run_archives_github_traffic(monkeypatch, capsys, schema_url):
+def test_run_reports_a_missing_goatcounter_token(monkeypatch, capsys):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db.invalid/stats")
+    monkeypatch.setenv("GH_TRAFFIC_TOKEN", "token")
+    monkeypatch.setenv("GH_TRAFFIC_REPOS", "octocat/hello-world")
+    monkeypatch.setenv("GOATCOUNTER_SITES", "mysite")
+    monkeypatch.delenv("GOATCOUNTER_TOKEN_MYSITE", raising=False)
+
+    assert main(["run"]) == 2
+    assert "GOATCOUNTER_TOKEN_MYSITE is not set" in capsys.readouterr().err
+
+
+def test_run_archives_every_source(monkeypatch, capsys, schema_url):
     repo = "octocat/hello-world"
     monkeypatch.setenv("DATABASE_URL", schema_url)
     monkeypatch.setenv("GH_TRAFFIC_TOKEN", "token")
     monkeypatch.setenv("GH_TRAFFIC_REPOS", repo)
+    monkeypatch.setenv("GOATCOUNTER_SITES", "mysite")
+    monkeypatch.setenv("GOATCOUNTER_TOKEN_MYSITE", "token")
     assert main(["migrate"]) == 0
 
-    with respx.mock(base_url=API_URL) as github_api:
+    with respx.mock() as api:
         for endpoint in ("views", "clones", "popular/referrers", "popular/paths"):
             name = endpoint.removeprefix("popular/")
-            sample = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
-            github_api.get(f"/repos/{repo}/traffic/{endpoint}").respond(json=sample)
+            api.get(f"{GITHUB_API_URL}/repos/{repo}/traffic/{endpoint}").respond(
+                json=sample("github", name)
+            )
+        api.get("https://mysite.goatcounter.com/api/v0/stats/hits").respond(
+            json=sample("goatcounter", "stats_hits")
+        )
 
         assert main(["run"]) == 0
 
-    assert "github: saved 34 rows from 1 repos" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "github: saved 34 rows from 1 repos" in output
+    assert "goatcounter: saved 6 rows from 1 sites" in output
 
 
 def test_runs_as_a_module():

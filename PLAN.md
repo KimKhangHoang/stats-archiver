@@ -53,10 +53,10 @@ Findings from the spike:
 
 - A token only works within the GoatCounter account that created it. The token made on one site was rejected as unknown by the other two, so each site needs its own token with the "Read statistics" permission.
 - `GET /stats/hits` with `start`, `end` and `limit` gives per-path daily counts in one call. Each path has a `stats` entry for every day in the range, including days with no visits, and its `daily` value is the count for that day.
-- The API reference caps `limit` at 100 paths per request. `more` says whether there are others. Paging through them with `exclude_paths` is documented but was not exercised.
+- `limit` is capped at 100 paths per request, and `more` says whether there are others. Each further page excludes the paths already received with `exclude_paths`, which must be one comma-separated list of path IDs. Sent as repeated parameters, only the last ID is used and paging never finishes.
 - Counts are visitors, not pageviews.
 - Events come back in the same list as pages. They have `event` set to true and a name with no leading slash, such as `search`, and they are included in `total`. `goatcounter_daily` needs to either tell them apart or leave them out.
-- The first request made with each newly created token returned 404 "not found", and every later request succeeded. This happened on all three sites.
+- The first request with a token that has not been used for 24 hours, or ever, returns 404 "not found", and the same request straight after succeeds. GoatCounter records a token's last use at most once a day, on exactly that request, which is the likely cause. A daily job hits this most days, so the client tries a 404 once more.
 - Days are calendar days in the GoatCounter account's time zone (UTC+11 when tested), not UTC. A range given in UTC cuts the first and last day short, so those two days can come back with partial counts.
 
 ## Stack
@@ -75,12 +75,12 @@ Findings from the spike:
 - `github_traffic_daily` - repo, day, kind (`views` or `clones`), count, uniques, fetched_at. Primary key is repo + day + kind.
 - `github_referrers_snapshot` - repo, captured_on, referrer, count, uniques. Primary key is repo + captured_on + referrer.
 - `github_paths_snapshot` - repo, captured_on, path, title, count, uniques. Primary key is repo + captured_on + path.
-- `goatcounter_daily` - site, path, is_event, day, count. Primary key is site + path + is_event + day. `is_event` separates GoatCounter events from pages, and `count` is visitors.
+- `goatcounter_daily` - site, path, is_event, day, count. Primary key is site + path + is_event + day. `is_event` separates GoatCounter events from pages, and `count` is visitors. Only days with at least one visitor get a row, because GoatCounter only lists paths that had visitors in the requested range.
 - `runs` - id, started_at, finished_at, source, status, rows_written, error. One row per source per run, so failures are visible in the database as well as in the logs.
 
 Loads are upserts. The newest day from each API is usually partial, so later runs overwrite it with the final number. Running the job twice in a row must give the same result as running it once.
 
-GitHub days are UTC and GoatCounter days follow the GoatCounter account's time zone, so the two sources do not cover the same 24 hours. For GoatCounter the first day of a requested range can be partial as well as the last. The load must skip that first day or start the range at the account's midnight, otherwise a partial count could overwrite a complete one.
+GitHub days are UTC and GoatCounter days follow the GoatCounter account's time zone, so the two sources do not cover the same 24 hours. For GoatCounter the first day of a requested range can be partial as well as the last. The load asks for one extra day and leaves out the first day of each response, so a partial count never overwrites a complete one.
 
 Referrers and paths only come as 14-day totals, so they're stored as dated snapshots rather than daily rows.
 
