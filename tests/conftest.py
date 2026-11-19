@@ -14,11 +14,20 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from stats_archiver import retry
 from stats_archiver.migrate import apply_migrations
 
 # Matches the database defined in compose.yaml. It uses 127.0.0.1 and not localhost,
 # because localhost can resolve to an IPv6 address that Docker does not answer on.
 LOCAL_DATABASE_URL = "postgresql://stats_archiver:stats_archiver@127.0.0.1:5432/stats_archiver"
+
+
+@pytest.fixture(autouse=True)
+def retry_pauses(monkeypatch) -> list[float]:
+    """Records the pauses between retries instead of waiting, so no test sleeps."""
+    pauses: list[float] = []
+    monkeypatch.setattr(retry, "sleep", pauses.append)
+    return pauses
 
 
 @pytest.fixture(scope="session")
