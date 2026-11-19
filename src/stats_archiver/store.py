@@ -9,10 +9,14 @@ Each call saves all of its rows or none of them.
 """
 
 from collections.abc import Iterable
+from typing import Literal
+from uuid import UUID
 
 import psycopg
 
 from stats_archiver.models import GoatCounterDay, PathSnapshot, ReferrerSnapshot, TrafficDay
+
+RunOutcome = Literal["succeeded", "failed"]
 
 UPSERT_TRAFFIC = """
     insert into github_traffic_daily (repo, day, kind, count, uniques)
@@ -84,3 +88,34 @@ def upsert_goatcounter(conn: psycopg.Connection, rows: Iterable[GoatCounterDay])
     """Save daily visitors per page or event."""
     params = [(row.site, row.path, row.is_event, row.day, row.count) for row in rows]
     return _upsert(conn, UPSERT_GOATCOUNTER, params)
+
+
+def start_run(conn: psycopg.Connection, run_id: UUID, source: str) -> int:
+    """Record that a source has started, and return the new row's ID.
+
+    The row is saved straight away, so a run that dies part way is left showing as running.
+    """
+    row = conn.execute(
+        "insert into runs (run_id, source, status) values (%s, %s, 'running') returning id",
+        (run_id, source),
+    ).fetchone()
+    assert row is not None  # "returning" always gives a row for a successful insert
+    return row[0]
+
+
+def finish_run(
+    conn: psycopg.Connection,
+    row_id: int,
+    outcome: RunOutcome,
+    rows_written: int,
+    error: str | None = None,
+) -> None:
+    """Record how a source finished."""
+    conn.execute(
+        """
+        update runs
+        set status = %s, finished_at = now(), rows_written = %s, error = %s
+        where id = %s
+        """,
+        (outcome, rows_written, error, row_id),
+    )
