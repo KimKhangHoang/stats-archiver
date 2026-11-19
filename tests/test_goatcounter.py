@@ -9,6 +9,7 @@ import pytest
 import respx
 
 from stats_archiver import goatcounter
+from stats_archiver.batch import PartialFailure
 from stats_archiver.goatcounter import (
     PAGE_SIZE,
     GoatCounterClient,
@@ -18,6 +19,7 @@ from stats_archiver.goatcounter import (
     request_window,
 )
 from stats_archiver.models import GoatCounterDay
+from stats_archiver.retry import MAX_ATTEMPTS
 
 FIXTURES = Path(__file__).parent / "fixtures" / "goatcounter"
 SITE = "mysite"
@@ -171,7 +173,7 @@ def test_a_refused_request_raises_with_goatcounters_message(goatcounter_api):
     assert route.call_count == 1
 
 
-def test_a_not_found_answer_is_tried_once_more(goatcounter_api, client):
+def test_a_not_found_answer_is_tried_again(goatcounter_api, client):
     # This is how GoatCounter has answered the first request of the day for a token.
     route = goatcounter_api.get(hits_url()).mock(
         side_effect=[
@@ -184,12 +186,28 @@ def test_a_not_found_answer_is_tried_once_more(goatcounter_api, client):
     assert route.call_count == 2
 
 
-def test_a_second_not_found_answer_raises(goatcounter_api, client):
+def test_a_not_found_answer_that_persists_raises(goatcounter_api, client):
     route = goatcounter_api.get(hits_url()).respond(404, json={"error": "not found"})
 
     with pytest.raises(GoatCounterError, match="404 for mysite: not found"):
         client.hits(SITE, START, END)
-    assert route.call_count == 2
+    assert route.call_count == MAX_ATTEMPTS
+
+
+def test_a_failing_site_does_not_stop_the_others(db, goatcounter_api, client):
+    goatcounter_api.get(hits_url(SITE)).respond(401, json=sample("error_unknown_token"))
+    goatcounter_api.get(hits_url(OTHER_SITE)).respond(json=sample("stats_hits"))
+
+    with pytest.raises(PartialFailure) as failure:
+        archive_goatcounter(db, client, [SITE, OTHER_SITE], NOW)
+
+    assert failure.value.rows_written == 6
+    assert (
+        str(failure.value)
+        == f"1 failed: {SITE}: GoatCounter returned 401 for {SITE}: unknown token"
+    )
+    sites = db.execute("select distinct site from goatcounter_daily").fetchall()
+    assert sites == [(OTHER_SITE,)]
 
 
 def test_a_failure_without_json_still_raises(goatcounter_api, client):

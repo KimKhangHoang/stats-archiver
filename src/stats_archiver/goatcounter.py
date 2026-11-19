@@ -13,7 +13,8 @@ from typing import Any
 import httpx
 import psycopg
 
-from stats_archiver import store
+from stats_archiver import retry, store
+from stats_archiver.batch import archive_each
 from stats_archiver.models import GoatCounterDay
 
 API_URL = "https://{site}.goatcounter.com/api/v0"
@@ -25,6 +26,12 @@ PAGE_SIZE = 100
 
 # GoatCounter allows 4 requests a second, so requests are kept at least this far apart.
 MIN_INTERVAL_SECONDS = 0.25
+
+# The first request with a token that has not been used for a day has come back as
+# 404 "not found" every time it has been seen, and the same request straight after has
+# succeeded. GoatCounter records the token's last use on that request, which is the
+# likely cause. So a 404 is retried like a server error.
+RETRY_STATUSES = retry.RETRY_STATUSES | {httpx.codes.NOT_FOUND}
 
 # How many complete days each run asks for. Runs overlap, which is harmless because a
 # day saved again is overwritten, and it means a few missed runs lose nothing.
@@ -91,13 +98,11 @@ class GoatCounterClient:
         )
 
     def _get(self, site: str, path: str, params: dict[str, Any]) -> Any:
-        response = self._send(site, path, params)
-        if response.status_code == httpx.codes.NOT_FOUND:
-            # The first request with a token that has not been used for a day has come
-            # back as 404 "not found" every time it has been seen, and the same request
-            # straight after has succeeded. GoatCounter records the token's last use on
-            # that request, which is the likely cause. So a 404 is tried once more.
-            response = self._send(site, path, params)
+        response = retry.send_with_retries(
+            lambda: self._send(site, path, params),
+            target=f"GoatCounter {site} {path}",
+            retry_statuses=RETRY_STATUSES,
+        )
         if response.status_code != httpx.codes.OK:
             raise GoatCounterError(site, _error_message(response), response.status_code)
         return response.json()
@@ -207,5 +212,8 @@ def archive_site(
 def archive_goatcounter(
     conn: psycopg.Connection, client: GoatCounterClient, sites: Iterable[str], now: datetime
 ) -> int:
-    """Fetch and save visitor counts for every site, and return the number of rows saved."""
-    return sum(archive_site(conn, client, site, now) for site in sites)
+    """Fetch and save visitor counts for every site, and return the number of rows saved.
+
+    A site that fails does not stop the rest. If any failed, PartialFailure is raised at the end.
+    """
+    return archive_each(sites, lambda site: archive_site(conn, client, site, now))
