@@ -214,6 +214,6 @@ def archive_goatcounter(
 ) -> int:
     """Fetch and save visitor counts for every site, and return the number of rows saved.
 
-    A site that fails does not stop the rest. If any failed, PartialFailure is raised at the end.
+    A site that fails does not stop the rest. If any failed, ItemsFailed is raised at the end.
     """
     return archive_each(sites, lambda site: archive_site(conn, client, site, now))

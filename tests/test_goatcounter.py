@@ -9,7 +9,7 @@ import pytest
 import respx
 
 from stats_archiver import goatcounter
-from stats_archiver.batch import PartialFailure
+from stats_archiver.batch import ItemsFailed
 from stats_archiver.goatcounter import (
     PAGE_SIZE,
     GoatCounterClient,
@@ -198,13 +198,13 @@ def test_a_failing_site_does_not_stop_the_others(db, goatcounter_api, client):
     goatcounter_api.get(hits_url(SITE)).respond(401, json=sample("error_unknown_token"))
     goatcounter_api.get(hits_url(OTHER_SITE)).respond(json=sample("stats_hits"))
 
-    with pytest.raises(PartialFailure) as failure:
+    with pytest.raises(ItemsFailed) as failure:
         archive_goatcounter(db, client, [SITE, OTHER_SITE], NOW)
 
     assert failure.value.rows_written == 6
     assert (
         str(failure.value)
-        == f"1 failed: {SITE}: GoatCounter returned 401 for {SITE}: unknown token"
+        == f"1 of 2 failed: {SITE}: GoatCounter returned 401 for {SITE}: unknown token"
     )
     sites = db.execute("select distinct site from goatcounter_daily").fetchall()
     assert sites == [(OTHER_SITE,)]

@@ -8,7 +8,7 @@ import httpx
 import pytest
 import respx
 
-from stats_archiver.batch import PartialFailure
+from stats_archiver.batch import ItemsFailed
 from stats_archiver.github import (
     API_URL,
     API_VERSION,
@@ -191,7 +191,7 @@ def test_a_repo_that_fails_part_way_saves_nothing(db, github_api):
         side_effect=httpx.ConnectTimeout("timed out")
     )
 
-    with GitHubClient("token") as client, pytest.raises(PartialFailure):
+    with GitHubClient("token") as client, pytest.raises(ItemsFailed):
         archive_github(db, client, [REPO], CAPTURED_ON)
 
     assert db.execute("select count(*) from github_traffic_daily").fetchone() == (0,)
@@ -204,7 +204,7 @@ def test_a_failing_repo_does_not_stop_the_others(db, github_api):
     )
     mock_all_endpoints(github_api, "octocat/two")
 
-    with GitHubClient("token") as client, pytest.raises(PartialFailure) as failure:
+    with GitHubClient("token") as client, pytest.raises(ItemsFailed) as failure:
         archive_github(db, client, ["octocat/one", "octocat/two"], CAPTURED_ON)
 
     assert failure.value.rows_written == 34

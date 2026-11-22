@@ -16,7 +16,7 @@ import psycopg
 
 from stats_archiver.models import GoatCounterDay, PathSnapshot, ReferrerSnapshot, TrafficDay
 
-RunOutcome = Literal["succeeded", "failed"]
+RunOutcome = Literal["succeeded", "partial", "failed"]
 
 UPSERT_TRAFFIC = """
     insert into github_traffic_daily (repo, day, kind, count, uniques)

@@ -168,6 +168,6 @@ def archive_github(
     """Fetch and save traffic for every repo, and return the number of rows saved.
 
     `captured_on` is the date recorded against the referrer and path totals. A repo that
-    fails does not stop the rest. If any failed, PartialFailure is raised at the end.
+    fails does not stop the rest. If any failed, ItemsFailed is raised at the end.
     """
     return archive_each(repos, lambda repo: archive_repo(conn, client, repo, captured_on))
