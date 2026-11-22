@@ -111,6 +111,7 @@ Each milestone is its own branch and PR.
 - Terraform for the hosted database and Actions secrets
 - Alerts when a run fails (for example, opening a GitHub issue)
 - Backfilling GoatCounter history from its CSV export
+- Optional data retention, such as deleting rows older than one or two years through a `RETENTION_DAYS` setting. Off by default, because deleted GitHub traffic can't be fetched again. Only worth adding if the hosted database's limits call for it.
 
 ## Out of scope
 
