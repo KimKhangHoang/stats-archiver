@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import psycopg
 import pytest
 import respx
 
@@ -67,30 +68,84 @@ def test_run_reports_a_missing_goatcounter_token(monkeypatch, capsys):
     assert "GOATCOUNTER_TOKEN_MYSITE is not set" in capsys.readouterr().err
 
 
-def test_run_archives_every_source(monkeypatch, capsys, schema_url):
-    repo = "octocat/hello-world"
+REPO = "octocat/hello-world"
+GOATCOUNTER_HITS_URL = "https://mysite.goatcounter.com/api/v0/stats/hits"
+
+
+def prepare_run(monkeypatch, schema_url: str) -> None:
+    """Point the run command at an empty schema and fake settings, then create the tables."""
     monkeypatch.setenv("DATABASE_URL", schema_url)
     monkeypatch.setenv("GH_TRAFFIC_TOKEN", "token")
-    monkeypatch.setenv("GH_TRAFFIC_REPOS", repo)
+    monkeypatch.setenv("GH_TRAFFIC_REPOS", REPO)
     monkeypatch.setenv("GOATCOUNTER_SITES", "mysite")
     monkeypatch.setenv("GOATCOUNTER_TOKEN_MYSITE", "token")
     assert main(["migrate"]) == 0
 
-    with respx.mock() as api:
-        for endpoint in ("views", "clones", "popular/referrers", "popular/paths"):
-            name = endpoint.removeprefix("popular/")
-            api.get(f"{GITHUB_API_URL}/repos/{repo}/traffic/{endpoint}").respond(
-                json=sample("github", name)
-            )
-        api.get("https://mysite.goatcounter.com/api/v0/stats/hits").respond(
-            json=sample("goatcounter", "stats_hits")
+
+def mock_github(api: respx.MockRouter) -> None:
+    for endpoint in ("views", "clones", "popular/referrers", "popular/paths"):
+        name = endpoint.removeprefix("popular/")
+        api.get(f"{GITHUB_API_URL}/repos/{REPO}/traffic/{endpoint}").respond(
+            json=sample("github", name)
         )
+
+
+def log_lines(stderr: str) -> list[dict]:
+    return [json.loads(line) for line in stderr.splitlines()]
+
+
+def recorded_runs(schema_url: str) -> list[tuple]:
+    with psycopg.connect(schema_url) as conn:
+        query = "select run_id, source, status, rows_written, error from runs order by id"
+        return conn.execute(query).fetchall()
+
+
+def test_run_archives_every_source(monkeypatch, capsys, schema_url):
+    prepare_run(monkeypatch, schema_url)
+    capsys.readouterr()
+
+    with respx.mock() as api:
+        mock_github(api)
+        api.get(GOATCOUNTER_HITS_URL).respond(json=sample("goatcounter", "stats_hits"))
 
         assert main(["run"]) == 0
 
-    output = capsys.readouterr().out
-    assert "github: saved 34 rows from 1 repos" in output
-    assert "goatcounter: saved 6 rows from 1 sites" in output
+    logs = log_lines(capsys.readouterr().err)
+    finished = {
+        line["source"]: line["rows_written"] for line in logs if line["event"] == "source finished"
+    }
+    assert finished == {"github": 34, "goatcounter": 6}
+    # Every line of the run carries the same run ID, and so does each row in the runs table.
+    run_ids = {line["run_id"] for line in logs}
+    assert len(run_ids) == 1
+
+    runs = recorded_runs(schema_url)
+    assert [(source, status, rows) for _, source, status, rows, _ in runs] == [
+        ("github", "succeeded", 34),
+        ("goatcounter", "succeeded", 6),
+    ]
+    assert {str(run_id) for run_id, *_ in runs} == run_ids
+
+
+def test_a_failing_source_does_not_stop_the_other(monkeypatch, capsys, schema_url):
+    prepare_run(monkeypatch, schema_url)
+    capsys.readouterr()
+
+    with respx.mock() as api:
+        mock_github(api)
+        api.get(GOATCOUNTER_HITS_URL).respond(401, json={"error": "unknown token"})
+
+        assert main(["run"]) == 1
+
+    runs = [(source, status, rows) for _, source, status, rows, _ in recorded_runs(schema_url)]
+    assert runs == [("github", "succeeded", 34), ("goatcounter", "failed", 0)]
+
+    logs = log_lines(capsys.readouterr().err)
+    [failed] = [line for line in logs if line["event"] == "source failed"]
+    assert failed["source"] == "goatcounter"
+    assert "unknown token" in failed["error"]
+    assert logs[-1]["event"] == "run finished"
+    assert logs[-1]["failed_sources"] == 1
 
 
 def test_runs_as_a_module():

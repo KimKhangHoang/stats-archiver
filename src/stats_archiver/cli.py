@@ -1,15 +1,22 @@
 """Command line entry point."""
 
 import argparse
+import logging
 import sys
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from stats_archiver import __version__, config
+import psycopg
+
+from stats_archiver import __version__, config, logs
 from stats_archiver.db import connect
 from stats_archiver.github import GitHubClient, archive_github
 from stats_archiver.goatcounter import GoatCounterClient, archive_goatcounter
 from stats_archiver.migrate import apply_migrations
+from stats_archiver.runner import run_source
+
+logger = logging.getLogger(__name__)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,7 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Collect the latest stats from GitHub and GoatCounter and save them. "
             "Reads DATABASE_URL, GH_TRAFFIC_TOKEN, GH_TRAFFIC_REPOS, GOATCOUNTER_SITES "
-            "and a GOATCOUNTER_TOKEN_<SITE> for each site."
+            "and a GOATCOUNTER_TOKEN_<SITE> for each site. Logs are written to stderr "
+            "as JSON lines. Exits with 1 if any source failed."
         ),
     )
     return parser
@@ -53,23 +61,40 @@ def run_migrate() -> int:
 
 
 def run_archive() -> int:
-    """Collect stats from each source and save them."""
+    """Collect stats from each source, save them, and record each source in the runs table."""
     # Settings are read before anything is opened, so a missing one fails straight away.
     database_url = config.database_url()
     github = config.github_settings()
     goatcounter = config.goatcounter_settings()
+    run_id = uuid.uuid4()
     now = datetime.now(UTC)
 
-    with connect(database_url) as conn:
-        with GitHubClient(github.token) as github_client:
+    def collect_github(conn: psycopg.Connection) -> int:
+        with GitHubClient(github.token) as client:
             # GitHub reports traffic in UTC days, so the capture date is the UTC date as well.
-            saved = archive_github(conn, github_client, github.repos, now.date())
-        print(f"github: saved {saved} rows from {len(github.repos)} repos")
+            return archive_github(conn, client, github.repos, now.date())
 
-        with GoatCounterClient(goatcounter.tokens) as goatcounter_client:
-            saved = archive_goatcounter(conn, goatcounter_client, goatcounter.sites, now)
-        print(f"goatcounter: saved {saved} rows from {len(goatcounter.sites)} sites")
-    return 0
+    def collect_goatcounter(conn: psycopg.Connection) -> int:
+        with GoatCounterClient(goatcounter.tokens) as client:
+            return archive_goatcounter(conn, client, goatcounter.sites, now)
+
+    with logs.json_logging(str(run_id)):
+        logger.info("run started")
+        try:
+            with connect(database_url) as conn:
+                # Both run whatever happens to the first, because a list evaluates every item.
+                results = [
+                    run_source(conn, run_id, "github", collect_github),
+                    run_source(conn, run_id, "goatcounter", collect_goatcounter),
+                ]
+        except Exception:
+            # Only reached when the database itself fails. Source errors are handled above.
+            logger.exception("run failed")
+            return 1
+
+        failed = results.count(False)
+        logger.info("run finished", extra={"failed_sources": failed})
+    return 1 if failed else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

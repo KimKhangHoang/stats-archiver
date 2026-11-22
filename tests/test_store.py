@@ -1,3 +1,4 @@
+import uuid
 from datetime import date
 
 import psycopg
@@ -5,6 +6,8 @@ import pytest
 
 from stats_archiver.models import GoatCounterDay, PathSnapshot, ReferrerSnapshot, TrafficDay
 from stats_archiver.store import (
+    finish_run,
+    start_run,
     upsert_goatcounter,
     upsert_paths,
     upsert_referrers,
@@ -131,3 +134,29 @@ def test_a_page_and_an_event_with_the_same_name_are_kept_apart(db):
 
     saved = fetch_all(db, "select is_event, count from goatcounter_daily order by is_event")
     assert saved == [(False, 3), (True, 1)]
+
+
+def test_a_started_run_is_saved_straight_away_as_running(db):
+    run_id = uuid.uuid4()
+
+    row_id = start_run(db, run_id, "github")
+
+    saved = fetch_all(db, "select id, run_id, source, status, finished_at from runs")
+    assert saved == [(row_id, run_id, "github", "running", None)]
+
+
+def test_finishing_a_run_records_the_outcome(db):
+    first = start_run(db, uuid.uuid4(), "github")
+    second = start_run(db, uuid.uuid4(), "goatcounter")
+
+    finish_run(db, first, "succeeded", 34)
+    finish_run(db, second, "failed", 0, error="GoatCounter returned 401")
+
+    saved = fetch_all(
+        db,
+        "select source, status, rows_written, error, finished_at is not null from runs order by id",
+    )
+    assert saved == [
+        ("github", "succeeded", 34, None, True),
+        ("goatcounter", "failed", 0, "GoatCounter returned 401", True),
+    ]

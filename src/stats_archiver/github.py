@@ -14,7 +14,9 @@ import httpx
 import psycopg
 
 from stats_archiver import store
+from stats_archiver.batch import archive_each
 from stats_archiver.models import PathSnapshot, ReferrerSnapshot, TrafficDay, TrafficKind
+from stats_archiver.retry import send_with_retries
 
 API_URL = "https://api.github.com"
 API_VERSION = "2026-03-10"
@@ -61,7 +63,8 @@ class GitHubClient:
         self._http.close()
 
     def _get(self, repo: str, endpoint: str) -> Any:
-        response = self._http.get(f"/repos/{repo}/traffic/{endpoint}")
+        path = f"/repos/{repo}/traffic/{endpoint}"
+        response = send_with_retries(lambda: self._http.get(path), target=f"GitHub {path}")
         if response.status_code != httpx.codes.OK:
             raise GitHubError(response.status_code, _error_message(response), str(response.url))
         return response.json()
@@ -164,6 +167,7 @@ def archive_github(
 ) -> int:
     """Fetch and save traffic for every repo, and return the number of rows saved.
 
-    `captured_on` is the date recorded against the referrer and path totals.
+    `captured_on` is the date recorded against the referrer and path totals. A repo that
+    fails does not stop the rest. If any failed, ItemsFailed is raised at the end.
     """
-    return sum(archive_repo(conn, client, repo, captured_on) for repo in repos)
+    return archive_each(repos, lambda repo: archive_repo(conn, client, repo, captured_on))

@@ -76,7 +76,7 @@ Findings from the spike:
 - `github_referrers_snapshot` - repo, captured_on, referrer, count, uniques. Primary key is repo + captured_on + referrer.
 - `github_paths_snapshot` - repo, captured_on, path, title, count, uniques. Primary key is repo + captured_on + path.
 - `goatcounter_daily` - site, path, is_event, day, count. Primary key is site + path + is_event + day. `is_event` separates GoatCounter events from pages, and `count` is visitors. Only days with at least one visitor get a row, because GoatCounter only lists paths that had visitors in the requested range.
-- `runs` - id, started_at, finished_at, source, status, rows_written, error. One row per source per run, so failures are visible in the database as well as in the logs.
+- `runs` - id, run_id, source, status, started_at, finished_at, rows_written, error. One row per source per run, so failures are visible in the database as well as in the logs. `run_id` matches the run ID on every log line of that run.
 
 Loads are upserts. The newest day from each API is usually partial, so later runs overwrite it with the final number. Running the job twice in a row must give the same result as running it once.
 
@@ -111,6 +111,7 @@ Each milestone is its own branch and PR.
 - Terraform for the hosted database and Actions secrets
 - Alerts when a run fails (for example, opening a GitHub issue)
 - Backfilling GoatCounter history from its CSV export
+- Optional data retention, such as deleting rows older than one or two years through a `RETENTION_DAYS` setting. Off by default, because deleted GitHub traffic can't be fetched again. Only worth adding if the hosted database's limits call for it.
 
 ## Out of scope
 
