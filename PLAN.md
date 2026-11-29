@@ -112,6 +112,8 @@ Each milestone is its own branch and PR.
 - Alerts when a run fails (for example, opening a GitHub issue)
 - Backfilling GoatCounter history from its CSV export
 - Optional data retention, such as deleting rows older than one or two years through a `RETENTION_DAYS` setting. Off by default, because deleted GitHub traffic can't be fetched again. Only worth adding if the hosted database's limits call for it.
+- Scheduled backups, such as a weekly `pg_dump` from a workflow, kept outside the hosted database. Free tiers keep little or no backup history, and the archive becomes the only copy of anything older than 14 days.
+- Build the job's image once per merge to `main`, push it to GitHub Container Registry (GHCR) tagged with the commit, and have the daily run pull that exact image instead of building it each time.
 
 ## Out of scope
 
