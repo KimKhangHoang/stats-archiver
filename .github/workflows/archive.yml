@@ -1,0 +1,64 @@
+name: Archive stats
+
+on:
+  schedule:
+    # Every day at 05:30 Sydney time, adjusting for daylight saving. Off the hour on purpose,
+    # because GitHub's scheduled runs are busiest and most likely to be delayed on the hour.
+    - cron: "30 5 * * *"
+      timezone: "Australia/Sydney"
+  # Lets the job be started by hand from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs never overlap. A second one waits for the first to finish.
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Collect and save stats
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # Actions are pinned to a commit so a moved tag cannot change what runs.
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build --tag stats-archiver .
+
+      # Settings are handed to the container by name only, so their values never appear in
+      # the command. GitHub also hides secret values if they ever reach the log.
+      - name: Apply database migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: docker run --rm --env DATABASE_URL stats-archiver migrate
+
+      # Adding a GoatCounter site needs three changes: the site code in the
+      # GOATCOUNTER_SITES variable, a GOATCOUNTER_TOKEN_<SITE> secret, and a line for
+      # that secret here and in the docker run command below.
+      - name: Collect and save stats
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GH_TRAFFIC_TOKEN: ${{ secrets.GH_TRAFFIC_TOKEN }}
+          GH_TRAFFIC_REPOS: ${{ vars.GH_TRAFFIC_REPOS }}
+          GOATCOUNTER_SITES: ${{ vars.GOATCOUNTER_SITES }}
+          GOATCOUNTER_TOKEN_KIMKHANGHOANG: ${{ secrets.GOATCOUNTER_TOKEN_KIMKHANGHOANG }}
+          GOATCOUNTER_TOKEN_WEATHERWAVE: ${{ secrets.GOATCOUNTER_TOKEN_WEATHERWAVE }}
+          GOATCOUNTER_TOKEN_MOVIEMANIA: ${{ secrets.GOATCOUNTER_TOKEN_MOVIEMANIA }}
+        run: >-
+          docker run --rm
+          --env DATABASE_URL
+          --env GH_TRAFFIC_TOKEN
+          --env GH_TRAFFIC_REPOS
+          --env GOATCOUNTER_SITES
+          --env GOATCOUNTER_TOKEN_KIMKHANGHOANG
+          --env GOATCOUNTER_TOKEN_WEATHERWAVE
+          --env GOATCOUNTER_TOKEN_MOVIEMANIA
+          stats-archiver run
