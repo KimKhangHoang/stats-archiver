@@ -1,5 +1,5 @@
-# Local Postgres for development and integration tests.
-# The credentials are for this throwaway local database only.
+# Local Postgres for development and integration tests, and the job's image for trying
+# it locally. The credentials are for this throwaway local database only.
 services:
   db:
     image: postgres:18
@@ -18,6 +18,21 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+
+  # The job, built from the Dockerfile. It only starts when asked for, with
+  # `docker compose run --rm job migrate` or `docker compose run --rm job run`.
+  job:
+    build: .
+    profiles: ["job"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside Docker the database is reached by its service name, not 127.0.0.1.
+      DATABASE_URL: postgresql://stats_archiver:stats_archiver@db:5432/stats_archiver
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   db-data:

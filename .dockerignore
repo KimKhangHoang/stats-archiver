@@ -1,0 +1,10 @@
+# Only what the image build needs is sent to Docker. Everything else stays out,
+# including .env and its tokens.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!src
+
+# Compiled files from local runs.
+**/__pycache__
