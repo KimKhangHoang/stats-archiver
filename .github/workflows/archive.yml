@@ -2,10 +2,11 @@ name: Archive stats
 
 on:
   schedule:
-    # Every day at 05:30 Sydney time, adjusting for daylight saving. Off the hour on purpose,
-    # because GitHub's scheduled runs are busiest and most likely to be delayed on the hour.
-    - cron: "30 5 * * *"
-      timezone: "Australia/Sydney"
+    # Every day at 18:30 UTC, which is 05:30 in Sydney in summer and 04:30 in winter.
+    # Off the hour on purpose, because GitHub's scheduled runs are busiest and most likely
+    # to be delayed on the hour. The schedule is written in UTC because a run set to a
+    # Sydney time zone started at the UTC time instead.
+    - cron: "30 18 * * *"
   # Lets the job be started by hand from the Actions tab.
   workflow_dispatch:
 
